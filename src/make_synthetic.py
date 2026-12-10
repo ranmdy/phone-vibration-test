@@ -3,6 +3,7 @@
 These exist only to test the processing chain before a real recording is
 available. Everything here is made up: the modes, the noise, the jitter.
 """
+import argparse
 import json
 from pathlib import Path
 
@@ -108,23 +109,26 @@ def ambient_motion(t):
     return total
 
 
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
+def main(seed=42, out=OUT):
+    global rng
+    rng = np.random.default_rng(seed)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
 
     t = np.arange(0, 50, 1 / FS_TRUE)
     drops = [5.0, 13.0, 21.0, 29.0, 37.0]
     force = heel_drop_force(t, drops)
     heel = sum(phi ** 2 * modal_accel(force, fn, z, t) for fn, z, phi in MODES)
     heel += ambient_motion(t)
-    n_heel = to_phone_csv(OUT / "heel_drop.csv", t, heel)
+    n_heel = to_phone_csv(out / "heel_drop.csv", t, heel)
 
     t = np.arange(0, 300, 1 / FS_TRUE)
-    n_amb = to_phone_csv(OUT / "ambient.csv", t, ambient_motion(t), decimal_comma=True)
+    n_amb = to_phone_csv(out / "ambient.csv", t, ambient_motion(t), decimal_comma=True)
 
     t = np.arange(0, 45, 1 / FS_TRUE)
     force = sum(walking_force(t, s) for s in (3.0, 18.0, 33.0))
     walk = sum(phi ** 2 * modal_accel(force, fn, z, t) for fn, z, phi in MODES) + ambient_motion(t)
-    n_walk = to_phone_csv(OUT / "walk.csv", t, walk)
+    n_walk = to_phone_csv(out / "walk.csv", t, walk)
 
     truth = {
         "note": "SYNTHETIC test data, not a measurement",
@@ -134,9 +138,14 @@ def main():
         "walk": {"pace_hz": 2.0, "crossings_start_s": [3.0, 18.0, 33.0]},
         "samples": {"heel_drop": n_heel, "ambient": n_amb, "walk": n_walk},
     }
-    (OUT / "truth.json").write_text(json.dumps(truth, indent=2))
-    print(json.dumps(truth, indent=2))
+    truth["seed"] = seed
+    (out / "truth.json").write_text(json.dumps(truth, indent=2))
+    return truth
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--out", default=str(OUT))
+    args = ap.parse_args()
+    print(json.dumps(main(args.seed, args.out), indent=2))

@@ -23,7 +23,7 @@ Everything resampled to an even 100 Hz grid before processing.
 | heel drop, FFT peak | 9.76 | |
 | heel drop, log decrement (5 drops) | 4.60 | 1.19% mean, 0.02% sd (each: 1.20, 1.19, 1.15, 1.21, 1.19 %) |
 
-Taking **f1 = 4.60 Hz** and **ζ = 1.19%** forward.
+Taking **f1 = 4.60 Hz** and **ζ = 1.19%** forward. Damping comes from the log decrement when there are usable heel drops; half-power on a few minutes of ambient data scattered by ±30% in the synthetic checks, so treat it as rough.
 
 ## Hand estimate
 

@@ -242,7 +242,9 @@ def write_report(out, label, synthetic, recs, heel, amb, walk, est, fn, zeta_bes
                          f"{pct(zs.mean())} mean, {pct(zs.std(ddof=1) if len(zs) > 1 else 0)} sd "
                          f"(each: {per} %) |")
     lines.append("")
-    lines.append(f"Taking **f1 = {fn:.2f} Hz** and **ζ = {pct(zeta_best) if zeta_best else 'n/a'}** forward.")
+    lines.append(f"Taking **f1 = {fn:.2f} Hz** and **ζ = {pct(zeta_best) if zeta_best else 'n/a'}** forward. "
+                 "Damping comes from the log decrement when there are usable heel drops; half-power on a "
+                 "few minutes of ambient data scattered by ±30% in the synthetic checks, so treat it as rough.")
     lines.append("")
 
     lines.append("## Hand estimate")
