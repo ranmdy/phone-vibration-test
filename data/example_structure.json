@@ -1,0 +1,12 @@
+{
+  "name": "made-up 15 m steel footbridge (for the synthetic test only)",
+  "occupancy": "outdoor_footbridge",
+  "span_m": 15.0,
+  "E_Pa": 210e9,
+  "I_m4": 2.94e-4,
+  "n_members": 2,
+  "mass_per_m_kg": 334.0,
+  "design_damping": 0.01,
+  "effective_weight_factor": 1.0,
+  "comment": "two 457x191x67 UBs, timber deck ~100 kg/m2 over 2 m width. I about 29,400 cm4 per UB from the section tables, deck mass is a guess."
+}
