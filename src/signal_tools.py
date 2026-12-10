@@ -1,6 +1,6 @@
 import numpy as np
 from scipy import signal
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import median_filter, uniform_filter1d
 
 
 def bandpass(x, fs, lo, hi, order=4):
@@ -8,11 +8,6 @@ def bandpass(x, fs, lo, hi, order=4):
     sos = signal.butter(order, [lo, hi], btype="bandpass", fs=fs, output="sos")
     # zero-phase so the decay envelope isn't shifted or skewed
     return signal.sosfiltfilt(sos, x)
-
-
-def robust_sigma(x):
-    # MAD based, so a few big heel-drop spikes don't inflate the noise estimate
-    return 1.4826 * np.median(np.abs(x - np.median(x)))
 
 
 def amplitude_spectrum(x, fs):
@@ -23,18 +18,42 @@ def amplitude_spectrum(x, fs):
     return f, amp
 
 
-def welch_psd(x, fs, segment_s=16.0):
-    nperseg = min(int(segment_s * fs), len(x))
+def welch_psd(x, fs, segment_s=60.0):
+    # long segments so a 1% damped peak spans several bins, but keep at
+    # least ~7 averages (with 50% overlap) so the estimate isn't too noisy
+    nperseg = min(int(segment_s * fs), len(x) // 4)
     return signal.welch(x, fs=fs, window="hann", nperseg=nperseg, noverlap=nperseg // 2)
 
 
-def pick_peaks(f, psd, fmin, fmax, n_peaks=3, min_prominence_db=6.0):
+def impact_spectrum(x, fs, impacts, length_s):
+    # average the spectra of the individual decays instead of FFT-ing the whole
+    # record: repeated drops in one FFT give a comb that throws up fake peaks
+    n = int(length_s * fs)
+    pre = int(0.1 * fs)
+    spectra = []
+    for i in impacts:
+        a = i - pre
+        if a < 0 or a + n > len(x):
+            continue
+        spectra.append(np.abs(np.fft.rfft(x[a:a + n])) ** 2)
+    f = np.fft.rfftfreq(n, 1.0 / fs)
+    amp = 2.0 * np.sqrt(np.mean(spectra, axis=0)) / n
+    return f, amp, len(spectra)
+
+
+def pick_peaks(f, psd, fmin, fmax, n_peaks=3, min_prominence_db=10.0):
     keep = (f >= fmin) & (f <= fmax)
     idx_offset = np.argmax(keep)
     db = 10 * np.log10(psd[keep] + 1e-30)
     df = f[1] - f[0]
-    found, props = signal.find_peaks(db, prominence=min_prominence_db,
-                                     distance=max(1, int(0.3 / df)))
+    found, props = signal.find_peaks(db, distance=max(1, int(0.3 / df)))
+    # height above the local floor (running median over 2 Hz), not prominence:
+    # prominence is measured down to the deepest dip, and a noisy Welch
+    # estimate has deep dips, so plain noise bumps passed a 10 dB prominence test
+    floor = median_filter(db, size=max(3, int(2.0 / df)), mode="nearest")
+    excess = db[found] - floor[found]
+    found = found[excess >= min_prominence_db]
+    props = {"prominences": excess[excess >= min_prominence_db]}
     order = np.argsort(props["prominences"])[::-1][:n_peaks]
 
     peaks = []
@@ -82,14 +101,30 @@ def half_power_damping(f, psd, peak_index):
     }
 
 
-def find_impacts(x, fs, min_gap_s=3.0, threshold_sigmas=10.0):
-    noise = robust_sigma(x)
+def quiet_level(x, fs, window_s=1.0, pct=5):
+    # rms of the quietest stretches. A heel-drop record is mostly ringing, so
+    # a whole-record sigma (even a MAD one) sits way above the real noise floor
+    rms = np.sqrt(uniform_filter1d(x ** 2, int(window_s * fs)))
+    return float(np.percentile(rms, pct))
+
+
+def find_impacts(x, fs, min_gap_s=3.0, threshold_sigmas=10.0, jump=4.0):
+    noise = quiet_level(x, fs)
     peaks, _ = signal.find_peaks(np.abs(x), height=threshold_sigmas * noise,
-                                 distance=int(min_gap_s * fs))
-    return peaks, noise
+                                 distance=int(fs / 2))
+    # a real impact is a sudden jump; peaks further down a decay are big too
+    # but smaller than what came just before them. The lead window stops 0.3 s
+    # short because the biggest peak isn't always the first cycle of the impact
+    keep = []
+    for p in peaks:
+        lead = np.abs(x[max(0, p - int(1.3 * fs)):max(1, p - int(0.3 * fs))])
+        if np.abs(x[p]) > jump * np.sqrt(np.mean(lead ** 2)):
+            if not keep or (p - keep[-1]) > min_gap_s * fs:
+                keep.append(p)
+    return np.array(keep, dtype=int), noise
 
 
-def log_decrement(x, fs, start, fn, noise, skip_cycles=1.0, max_cycles=40, min_peaks=5):
+def log_decrement(x, fs, start, fn, noise, skip_cycles=1.0, max_cycles=40, min_peaks=5, stop=None):
     """Fit the exponential decay of a band-passed free vibration.
 
     Uses every positive peak from shortly after the impact until the
@@ -99,6 +134,8 @@ def log_decrement(x, fs, start, fn, noise, skip_cycles=1.0, max_cycles=40, min_p
     period = int(fs / fn)
     begin = start + int(skip_cycles * period)
     end = min(len(x), begin + max_cycles * period)
+    if stop is not None:
+        end = min(end, stop)
     seg = x[begin:end]
 
     pk, _ = signal.find_peaks(seg, distance=int(0.7 * period))

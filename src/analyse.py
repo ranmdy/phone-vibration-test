@@ -47,20 +47,27 @@ def analyse_ambient(rec, band, segment_s):
 def analyse_heel(rec, band, fn_hint=None):
     fs = rec["fs"]
     x = st.bandpass(rec["a"], fs, *band)
-    f, amp = st.amplitude_spectrum(x, fs)
-    peaks = st.pick_peaks(f, amp ** 2, *band)
-    fn = fn_hint if fn_hint else max(peaks, key=lambda p: p["psd"])["freq"]
-
     impacts, _ = st.find_impacts(x, fs)
+    if len(impacts) > 0:
+        gap = np.min(np.diff(impacts)) / fs if len(impacts) > 1 else 10.0
+        f, amp, n_used = st.impact_spectrum(x, fs, impacts, min(gap - 0.2, 10.0))
+    else:
+        f, amp = st.amplitude_spectrum(x, fs)
+    # averaged decay spectra are smoother than a raw ambient Welch, 6 dB is enough here
+    peaks = st.pick_peaks(f, amp ** 2, *band, min_prominence_db=6.0)
+    fn = fn_hint if fn_hint else max(peaks, key=lambda p: p["psd"])["freq"]
 
     # isolate the mode before fitting the decay. Fitting one exponential to the
     # multi-mode response is what makes heel-drop damping come out too high
     # (SCI P354 Appendix C.1).
     narrow = st.bandpass(rec["a"], fs, 0.75 * fn, 1.25 * fn)
-    noise = st.robust_sigma(narrow)
+    noise = st.quiet_level(narrow, fs)
     decays = []
-    for i in impacts:
-        d = st.log_decrement(narrow, fs, i, fn, noise)
+    for k, i in enumerate(impacts):
+        # stop well short of the next drop: filtfilt is zero-phase, so it
+        # rings a little *before* each impact as well as after
+        stop = impacts[k + 1] - int(0.6 * fs) if k + 1 < len(impacts) else None
+        d = st.log_decrement(narrow, fs, i, fn, noise, stop=stop)
         if d is not None:
             decays.append(d)
     return {"x": x, "f": f, "amp": amp, "peaks": peaks, "fn": fn,
@@ -81,9 +88,9 @@ def plot_timing(recs, out):
     fig, ax = plt.subplots(figsize=(6, 3.2))
     for name, rec in recs.items():
         dt = np.diff(rec["raw"]["t"].to_numpy()) * 1000
-        ax.hist(dt[(dt > 0) & (dt < 3 * np.median(dt))], bins=80, histtype="step", label=name)
+        ax.hist(dt[(dt > 0) & (dt < 3 * np.median(dt))], bins=80, histtype="step", density=True, label=name)
     ax.set_xlabel("time between samples (ms)")
-    ax.set_ylabel("count")
+    ax.set_ylabel("density")
     ax.set_title("Phone sample timing (before resampling)")
     ax.legend()
     fig.tight_layout()
@@ -113,7 +120,7 @@ def plot_heel(rec, heel, out):
                      label=f"filtered {0.75 * heel['fn']:.1f}-{1.25 * heel['fn']:.1f} Hz")
         axes[1].plot(d["peak_times"], d["peak_amps"], "ko", ms=3, label="peaks used")
         tt = np.linspace(d["peak_times"][0], d["peak_times"][-1], 200)
-        env = d["a0"] * np.exp(d["slope"] * tt)
+        env = d["a0"] * np.exp(d["slope"] * (tt - d["t_begin"]))
         axes[1].plot(tt, env, "r--", lw=1, label=f"fit, ζ = {100 * d['zeta']:.2f}%")
         axes[1].plot(tt, -env, "r--", lw=1)
         axes[1].axhline(3 * heel["noise"], color="0.5", ls=":", lw=0.8)
@@ -124,6 +131,12 @@ def plot_heel(rec, heel, out):
     fig.tight_layout()
     fig.savefig(out / "heel_drop_time.png", dpi=150)
     plt.close(fig)
+
+
+def _log_ylim(ax, f, y, band):
+    # the band-pass edges drive the spectrum to ~0 and squash the plot otherwise
+    inside = y[(f >= band[0]) & (f <= band[1])]
+    ax.set_ylim(np.percentile(inside, 1) / 3, inside.max() * 5)
 
 
 def plot_spectrum(heel, amb, f_hand, band, out):
@@ -138,7 +151,8 @@ def plot_spectrum(heel, amb, f_hand, band, out):
             ax.annotate(f"{p['freq']:.2f} Hz", (p["freq"], np.sqrt(p["psd"])),
                         textcoords="offset points", xytext=(5, 5), fontsize=8)
         ax.set_ylabel("FFT amplitude (m/s²)")
-        ax.set_title("Heel-drop record, FFT (Hann window)")
+        ax.set_title(f"Heel-drop record, FFT averaged over {len(heel['impacts'])} decays")
+        _log_ylim(ax, heel["f"], heel["amp"], band)
         k += 1
     if amb:
         ax = axes[k]
@@ -152,6 +166,7 @@ def plot_spectrum(heel, amb, f_hand, band, out):
                 ax.hlines(p["psd"] / 2, hp["f1"], hp["f2"], color="r", lw=1.5)
         ax.set_ylabel("PSD ((m/s²)²/Hz)")
         ax.set_title("Ambient record, Welch PSD (red bar = half-power width)")
+        _log_ylim(ax, amb["f"], amb["psd"], band)
     for ax in axes:
         ax.axvline(f_hand, color="g", ls="--", lw=0.8, label=f"hand estimate {f_hand:.2f} Hz")
         ax.set_xlim(band)
@@ -271,7 +286,7 @@ def main():
     ap.add_argument("--label", default="run")
     ap.add_argument("--fs", type=float, help="resample rate, default = median phone rate")
     ap.add_argument("--band", type=float, nargs=2, default=[1.0, 30.0])
-    ap.add_argument("--segment", type=float, default=20.0, help="Welch segment length (s)")
+    ap.add_argument("--segment", type=float, default=60.0, help="Welch segment length (s)")
     ap.add_argument("--synthetic", action="store_true")
     args = ap.parse_args()
 

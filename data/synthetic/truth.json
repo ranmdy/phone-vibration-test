@@ -1,0 +1,34 @@
+{
+  "note": "SYNTHETIC test data, not a measurement",
+  "modes": [
+    {
+      "freq_hz": 4.6,
+      "damping_ratio": 0.012
+    },
+    {
+      "freq_hz": 9.7,
+      "damping_ratio": 0.018
+    }
+  ],
+  "phone_rate_hz": 100.0,
+  "heel_drop_times_s": [
+    5.0,
+    13.0,
+    21.0,
+    29.0,
+    37.0
+  ],
+  "walk": {
+    "pace_hz": 2.0,
+    "crossings_start_s": [
+      3.0,
+      18.0,
+      33.0
+    ]
+  },
+  "samples": {
+    "heel_drop": 4986,
+    "ambient": 29976,
+    "walk": 4485
+  }
+}
